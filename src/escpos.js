@@ -134,6 +134,43 @@ function emulate(buf, cols = 48) {
 // 국산/수입산 어느 기종이든 동일하게 찍힌다.
 const RASTER_BAND_ROWS = 256; // 저가 기종의 수신 버퍼 한계 대비 밴드 분할
 
+// 느린 COM 단자(9600bps면 80mm 전표 한 장이 약 90KB·90초)용 — 전표의 절반 가까이가 빈 줄이고,
+// 글자 줄도 오른쪽이 비어 있는 경우가 많다. 빈 줄은 «용지 이송(ESC J)»으로 건너뛰고,
+// 글자 줄 묶음은 오른쪽 빈 바이트를 잘라 보낸다(왼쪽 정렬이라 인쇄 결과는 같다).
+const BLANK_RUN_MIN = 4;
+function pushCompactBands(push, chunks, { height, rowBytes, data }) {
+  const usedBytes = (y) => {
+    for (let x = rowBytes - 1; x >= 0; x--) if (data[y * rowBytes + x]) return x + 1;
+    return 0;
+  };
+  const used = Array.from({ length: height }, (_, y) => usedBytes(y));
+  let y = 0;
+  while (y < height) {
+    let end = y;
+    while (end < height && used[end] === 0) end++;
+    if (end - y >= BLANK_RUN_MIN || end === height) {
+      for (let left = end - y; left > 0; left -= 255) push(ESC, 0x4a, Math.min(255, left));
+      y = end;
+      continue;
+    }
+    // 글자 묶음 — 빈 줄이 BLANK_RUN_MIN 줄 이상 이어지기 전까지(짧은 빈 줄은 묶음 안에 포함)
+    end = y;
+    let blank = 0;
+    while (end < height && end - y < RASTER_BAND_ROWS) {
+      blank = used[end] === 0 ? blank + 1 : 0;
+      end++;
+      if (blank >= BLANK_RUN_MIN) { end -= blank; break; }
+    }
+    const rows = end - y;
+    const xB = Math.max(1, ...used.slice(y, end));
+    push(GS, 0x76, 0x30, 0x00, xB & 0xff, (xB >> 8) & 0xff, rows & 0xff, (rows >> 8) & 0xff);
+    const band = Buffer.alloc(xB * rows);
+    for (let r = 0; r < rows; r++) data.copy(band, r * xB, (y + r) * rowBytes, (y + r) * rowBytes + xB);
+    chunks.push(band);
+    y = end;
+  }
+}
+
 function buildEscposRaster(raster, opts = {}) {
   const { widthDots, height, rowBytes, data } = raster;
   if (!data || data.length !== rowBytes * height) {
@@ -145,7 +182,8 @@ function buildEscposRaster(raster, opts = {}) {
   push(ESC, 0x40);       // 초기화
   push(ESC, 0x61, 0x00); // 왼쪽 정렬 — 비트맵이 이미 전체 폭
 
-  for (let y = 0; y < height; y += RASTER_BAND_ROWS) {
+  if (opts.compact) pushCompactBands(push, chunks, raster);
+  else for (let y = 0; y < height; y += RASTER_BAND_ROWS) {
     const rows = Math.min(RASTER_BAND_ROWS, height - y);
     // GS v 0 m xL xH yL yH — m=0 원본 크기
     push(GS, 0x76, 0x30, 0x00,
@@ -160,15 +198,16 @@ function buildEscposRaster(raster, opts = {}) {
 }
 
 /** 래스터 버퍼 역파싱 — 밴드를 재조립해 원본 비트맵을 복원한다(검증 게이트). */
-function emulateRaster(buf) {
-  let i = 0, rowBytes = null, feed = 0, cut = false, init = false;
-  const bands = [];
+function emulateRaster(buf, opts = {}) {
+  let i = 0, rowBytes = null, feed = 0, cut = false, init = false, compact = false;
+  const bands = []; // { xB, rows, data } | { skip }
   while (i < buf.length) {
     const b = buf[i];
     if (b === ESC) {
       const c = buf[i + 1];
       if (c === 0x40) { init = true; i += 2; continue; }
       if (c === 0x61 || c === 0x64) { if (c === 0x64) feed = buf[i + 2]; i += 3; continue; }
+      if (c === 0x4a) { compact = true; bands.push({ skip: buf[i + 2] }); i += 3; continue; }
       i += 2; continue;
     }
     if (b === GS) {
@@ -176,9 +215,7 @@ function emulateRaster(buf) {
       if (c === 0x76 && buf[i + 2] === 0x30) {
         const xB = buf[i + 4] | (buf[i + 5] << 8);
         const rows = buf[i + 6] | (buf[i + 7] << 8);
-        if (rowBytes == null) rowBytes = xB;
-        else if (rowBytes !== xB) throw new Error("밴드 간 폭 불일치");
-        bands.push(buf.subarray(i + 8, i + 8 + xB * rows));
+        bands.push({ xB, rows, data: buf.subarray(i + 8, i + 8 + xB * rows) });
         i += 8 + xB * rows; continue;
       }
       if (c === 0x56) { cut = true; i += 4; continue; }
@@ -186,7 +223,20 @@ function emulateRaster(buf) {
     }
     i += 1;
   }
-  const data = Buffer.concat(bands);
+  const widths = bands.filter((b) => b.data).map((b) => b.xB);
+  if (!compact && new Set(widths).size > 1 && !opts.rowBytes) throw new Error("밴드 간 폭 불일치");
+  // 압축 모드는 밴드마다 폭이 다르다 — 가장 넓은 폭(opts.rowBytes 우선)에 맞춰 왼쪽 정렬로 복원
+  rowBytes = opts.rowBytes || (widths.length ? Math.max(...widths) : null);
+  const rowsOut = [];
+  for (const b of bands) {
+    if (b.skip != null) { for (let k = 0; k < b.skip; k++) rowsOut.push(Buffer.alloc(rowBytes || 0)); continue; }
+    for (let r = 0; r < b.rows; r++) {
+      const row = Buffer.alloc(rowBytes);
+      b.data.copy(row, 0, r * b.xB, (r + 1) * b.xB);
+      rowsOut.push(row);
+    }
+  }
+  const data = Buffer.concat(rowsOut);
   return {
     init, feed, cut, rowBytes: rowBytes || 0,
     widthDots: (rowBytes || 0) * 8,

@@ -22,6 +22,7 @@
   .lbl { color: var(--muted); font-size: 12.5px; }
   .desc { color: var(--muted); font-size: 12px; margin-top: 8px; }
   .desc:empty { display: none; }
+  .desc.slow { color: #B45309; font-weight: 700; font-size: 13px; word-break: keep-all; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .seg button { border: 0; background: #fff; padding: 8px 14px; font-size: 14px; cursor: pointer; font-family: inherit; }
   .seg button.on { background: var(--rose); color: #fff; font-weight: 700; }
@@ -124,6 +125,7 @@
           <option value="text">텍스트 인쇄 — 한글 지원 기종 전용, 빠름</option>
         </select>
         <div class="desc">한글이 깨져 나오면 «이미지 인쇄»로 바꾸세요.</div>
+        <div class="desc slow" id="slowWarn" data-testid="ps-slow-warn"></div>
       </section>
       <section>
         <h3>설치된 프린터 인쇄 경로</h3>
@@ -204,6 +206,20 @@
       : pick === 'preview' ? '실제 인쇄 대신 주문서 이미지를 화면에 띄워요. 프린터 연결 전 확인용이에요.'
       : pick === 'off' ? '주문을 수락해도 인쇄하지 않아요.'
       : pick === '' ? '목록에서 주방 프린터를 골라 주세요.' : '';
+    paintSlowWarn();
+  }
+
+  // COM 단자는 느리다(9600이면 1초에 약 1KB) — 이미지 인쇄는 주문서 한 장이 수십 KB라 인쇄가 한참 걸리고,
+  // 그동안 단자를 잡고 있어 배달앱 인쇄도 밀린다. 고를 때 바로 알 수 있게 예상 시간을 보여 준다.
+  const COM_RASTER_BYTES = { 80: 36000, 58: 24000 };
+  function paintSlowWarn() {
+    const f = currentForm();
+    const slow = f.mode === 'serial' && f.escposOutput === 'raster';
+    const sec = Math.round(((COM_RASTER_BYTES[f.widthMm] || 36000) * 10) / (f.comBaud || 9600));
+    $('#slowWarn').textContent = slow && sec >= 5
+      ? `⚠ COM 단자 + 이미지 인쇄는 느려요 — 주문서 1장에 약 ${sec}초 걸리고, 그동안 배달앱 인쇄도 기다려요. `
+        + '한글이 깨지지 않으면 «자동»(텍스트)으로 두시고, 이미지 인쇄가 꼭 필요하면 프린터·배달앱과 함께 속도를 높여 주세요(예: 115200).'
+      : '';
   }
 
   function setMsg(text, ok) {
@@ -224,6 +240,7 @@
 
   // 저장 버튼 없이 바꿀 때마다 저장 — «고르면 끝». 프린터를 아직 안 골랐으면 기존 설정을 덮지 않는다.
   async function autoSave() {
+    paintSlowWarn();
     if (!ready) return;
     if ($('select[name=printer]').value === '') { setMsg('프린터를 골라 주세요.', false); return; }
     const f = currentForm();

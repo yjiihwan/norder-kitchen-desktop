@@ -209,6 +209,23 @@ app.whenReady().then(async () => {
     const msg = await js(s.w, `document.getElementById('msg').textContent`);
     ok("저장 안내 문구 표시", msg.startsWith("저장됐어요"), msg);
     await shot(s.w, path.join(outDir, `new_com_selected_${W}x${H}.png`));
+    // 0.4.11 — COM + 이미지 인쇄는 예상 시간 경고(자동=텍스트일 땐 없음, 속도를 올리면 사라짐)
+    const warnOf = () => js(s.w, `document.getElementById('slowWarn').textContent`);
+    ok("COM + 자동(텍스트) → 느림 경고 없음", (await warnOf()) === "");
+    const setSel = (name, v) => js(s.w, `(() => { const e = document.querySelector('select[name=${name}]'); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('change')); })()`);
+    await js(s.w, `document.getElementById('adv').open = true`);
+    await setSel("outputMode", "raster"); await sleep(150);
+    let warn = await warnOf();
+    ok("COM + 이미지 + 9600 → «약 38초» 경고", warn.includes("약 38초") && warn.includes("배달앱"), warn);
+    lay = await js(s.w, LAYOUT_JS);
+    ok("경고가 보여도 넘침·잘림 없음", lay.scrollW <= lay.vw && lay.bad.length === 0, JSON.stringify(lay));
+    await shot(s.w, path.join(outDir, `new_com_raster_warn_full.png`), true);
+    s.w.setSize(W, H);
+    await setSel("comBaud", "115200"); await sleep(150);
+    ok("속도 115200 → 경고 사라짐(약 3초)", (await warnOf()) === "");
+    await setSel("comBaud", "9600"); await setSel("outputMode", "auto"); await sleep(150);
+    ok("자동으로 되돌리면 경고 없음", (await warnOf()) === "");
+    await js(s.w, `document.getElementById('adv').open = false`);
     p = await pickAndSave("os:SLK-TS100");
     ok("설치된 프린터 고름 → usbraw·이미지", p && p.mode === "usbraw" && p.osPrinterName === "SLK-TS100" && p.escposOutput === "raster", JSON.stringify(p));
     p = await pickAndSave("os:SLK-TS100", "document.querySelector('input[name=sysDriver]').checked = true;");

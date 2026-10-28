@@ -85,6 +85,16 @@ app.whenReady().then(async () => {
     await sleep(800);
     const rasterLen = pty.received().length;
     ok(`raster 전송 ok (${rasterLen}B — 9600bps 면 약 ${Math.round(rasterLen / 960)}초)`, r.ok && rasterLen > 10000, JSON.stringify(r));
+    // 0.4.11 — COM 이미지 인쇄는 빈 줄 건너뛰기·오른쪽 빈칸 자르기로 보낸다. 인쇄 결과(비트맵)는 전체 폭 전송과 같아야 한다.
+    {
+      const { renderReceiptHtml } = require("../src/receipt");
+      const { emulateRaster } = require("../src/escpos");
+      const full = await printing.renderRasterBitmap(renderReceiptHtml(buildReceiptLines(sampleOrder(), 48), 80, { pxWidth: 576 }), 576);
+      const fullLen = full.rowBytes * full.height;
+      const dec = emulateRaster(pty.received(), { rowBytes: full.rowBytes });
+      ok("COM 이미지: 받은 그림 = 원본 전표 그림(픽셀 동일)", dec.height === full.height && dec.data.equals(full.data), `h=${dec.height}/${full.height}`);
+      ok(`COM 이미지: 전송량 60% 이하로 감소 (${rasterLen}B / 원본 그림 ${fullLen}B = ${Math.round(rasterLen / fullLen * 100)}%)`, rasterLen <= fullLen * 0.6);
+    }
 
     console.log("═ ② 다른 프로세스가 포트 점유");
     // 별도 프로세스(배달앱 역할)가 잡게 한다 — 같은 프로세스 잠금이 아니라 실제 프로세스 간 잠금을 본다

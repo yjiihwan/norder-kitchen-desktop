@@ -222,7 +222,7 @@ async function buildEscposBuffer(p, lines, cols) {
   if (p.escposOutput === "text") return buildEscpos(lines, { cols });
   const dots = dotsOf(p.widthMm);
   const raster = await renderRasterBitmap(renderReceiptHtml(lines, p.widthMm, { pxWidth: dots }), dots);
-  return buildEscposRaster(raster);
+  return buildEscposRaster(raster, { compact: p.mode === "serial" });
 }
 
 // ── 진입점 ───────────────────────────────────────────────────
