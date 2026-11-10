@@ -115,10 +115,16 @@ function buildReceiptLines(payload, cols) {
     hr();
   }
 
-  text("배달 목적지(센터)", { bold: true });
-  text(payload.centerName || "-");
-  if (payload.centerAddress) for (const l of wrap(payload.centerAddress, cols)) text(l);
-  if (payload.centerPhone) kvLines("센터 연락처", payload.centerPhone);
+  // v0.4.11 — 집 배달(서버 0076): destination.mode === "home" 이면 머리말을 «배달 주소(고객)»·«고객 연락처»로.
+  //   서버는 옛 앱(0.4.9~0.4.10)을 위해 centerName·centerAddress·centerPhone 에도 고객 값을 채워 보내므로 값은 그대로 쓰고,
+  //   비어 있을 때만 destination 에서 채운다. 헬스장(센터) 수령 주문은 변화 없음.
+  const dest = payload.destination && payload.destination.mode === "home" ? payload.destination : null;
+  text(dest ? "배달 주소(고객)" : "배달 목적지(센터)", { bold: true });
+  text(payload.centerName || (dest && dest.name ? `${dest.name} 님` : "-"));
+  const destAddress = payload.centerAddress || (dest && dest.address) || null;
+  if (destAddress) for (const l of wrap(destAddress, cols)) text(l);
+  const destPhone = payload.centerPhone || (dest && dest.phone) || null;
+  if (destPhone) kvLines(dest ? "고객 연락처" : "센터 연락처", destPhone);
   // v0.4.6 — «고객 전달은 …» 줄은 서버가 센터 설정(인포데스크·무인 선반)에 맞춰 보낸다(0066). 옛 서버면 인포데스크 문구.
   const receiveNote = typeof payload.receiveNote === "string" && payload.receiveNote.trim()
     ? payload.receiveNote.trim() : "* 고객 전달은 센터 인포데스크에서 픽업코드로";
