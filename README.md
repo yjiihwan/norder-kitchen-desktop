@@ -42,4 +42,4 @@ npx electron tools/e2e_updater   # 자동 업데이트 검사(가짜 통로) · 
 
 macOS 서명·공증(Developer ID + notarization) 설정과 필요한 자격증명 목록은 [SIGNING.md](SIGNING.md).
 
-로그인: staging 시드 식당 계정 — 아이디는 휴대폰 번호 (`010-5555-0101` / `partner1234!`)
+로그인: 테스트서버(staging) 시험 식당 계정 — 아이디·비밀번호는 사내 링크허브 🔑 칸 참고(저장소에는 적지 않음)
